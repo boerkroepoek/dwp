@@ -77,8 +77,37 @@ def clean_profile_data(data: pd.DataFrame, x_column: str, y_column: str) -> pd.D
     return cleaned.sort_values("x", kind="stable").reset_index(drop=True)
 
 
+def read_csv_data(file_content: bytes) -> pd.DataFrame:
+    """Lees CSV met automatische herkenning van scheidingsteken en tekencodering."""
+    last_error: UnicodeDecodeError | None = None
+    for encoding in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return pd.read_csv(
+                BytesIO(file_content),
+                sep=None,
+                engine="python",
+                encoding=encoding,
+                decimal=",",
+            )
+        except UnicodeDecodeError as exc:
+            last_error = exc
+        except pd.errors.ParserError:
+            continue
+
+    if last_error:
+        raise ValueError("De tekencodering van het CSV-bestand wordt niet ondersteund.") from last_error
+    raise ValueError("Het CSV-bestand kon niet worden gelezen.")
+
+
 def read_profile(file_content: bytes, filename: str) -> tuple[str, pd.DataFrame, str]:
-    """Lees het eerste bruikbare werkblad en geef profielnaam, data en werkblad terug."""
+    """Lees een CSV of het eerste bruikbare Excel-werkblad."""
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".csv":
+        data = read_csv_data(file_content)
+        x_column, y_column = find_coordinate_columns(data)
+        profile = clean_profile_data(data, x_column, y_column)
+        return Path(filename).stem, profile, "CSV"
+
     workbook = pd.ExcelFile(BytesIO(file_content))
     errors: list[str] = []
 
@@ -164,16 +193,16 @@ def main() -> None:
     st.set_page_config(page_title="Dwarsprofielen vergelijken", layout="wide")
     st.title("Dwarsprofielen vergelijken")
     st.write(
-        "Upload één of meer Excel-bestanden. De bestandsnaam wordt gebruikt als "
+        "Upload één of meer Excel- of CSV-bestanden. De bestandsnaam wordt gebruikt als "
         "profielnaam. De app zoekt naar X/Y-kolommen en gebruikt anders de eerste "
         "twee numerieke kolommen."
     )
 
     uploaded_files = st.file_uploader(
-        "Excel-bestanden",
-        type=["xlsx", "xlsm"],
+        "Excel- of CSV-bestanden",
+        type=["xlsx", "xlsm", "csv"],
         accept_multiple_files=True,
-        help="Ieder bestand mag meerdere werkbladen bevatten; het eerste bruikbare blad wordt gebruikt.",
+        help="Bij Excel wordt het eerste bruikbare werkblad gebruikt. CSV-scheidingsteken en codering worden automatisch herkend.",
     )
 
     if not uploaded_files:
